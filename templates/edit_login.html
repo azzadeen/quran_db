@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>الدخول للتعديل</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="container py-4 bg-light">
+    {% include '_navigation.html' %}
+    <main class="card shadow-sm mx-auto p-4" style="max-width: 30rem;">
+        <h1 class="h4 mb-3">الدخول للتعديل</h1>
+        <p>أدخل كلمة المرور للوصول إلى صفحات التعديل.</p>
+        {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+        <form method="post">
+            <input type="hidden" name="form_token" value="{{ session['form_token'] }}">
+            <label class="form-label" for="edit-password">كلمة المرور</label>
+            <input class="form-control mb-3" id="edit-password" name="password" type="password" autocomplete="current-password" required autofocus>
+            <button class="btn btn-primary" type="submit">دخول</button>
+        </form>
+    </main>
+</body>
+</html>

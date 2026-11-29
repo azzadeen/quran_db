@@ -34,10 +34,10 @@
     </style>
 </head>
 <body class="container py-4">
+    {% include '_navigation.html' %}
 
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2>إدارة المواضيع القرآنيّة</h2>
-        <a href="/" class="btn btn-outline-primary">العودة للبحث 🔍</a>
     </div>
 
     <div class="row">
@@ -70,6 +70,7 @@
     </div>
 
     <script>
+        const ayahViewUrl = {{ url_for('ayah_view') | tojson }};
         document.addEventListener('DOMContentLoaded', loadTopics);
 
         async function loadTopics() {
@@ -84,17 +85,22 @@
 
             listDiv.innerHTML = topics.map(t => `
                 <div class="list-group-item d-flex justify-content-between align-items-center bg-white" id="topic-item-${t.id}">
-                    <a href="/?column=topic&query=${encodeURIComponent(t.name)}" 
+                    <a href="${ayahViewUrl}?column=topic&query=${encodeURIComponent(t.name)}"
                        class="badge bg-primary fs-6 text-decoration-none topic-badge-clickable py-2 px-3"
                        title="اضغط للبحث عن الآيات المتعلقة بهذا الموضوع">
-                        🔍 ${t.name}
+                        🔍 ${escapeHtml(t.name)}
                     </a>
                     <div class="d-flex gap-2">
-                        <button class="btn btn-sm btn-outline-secondary" onclick="editTopic(${t.id}, '${t.name.replace(/'/g, "\\'")}')">تعديل</button>
-                        <button class="btn btn-sm btn-outline-danger" onclick="deleteTopic(${t.id}, '${t.name.replace(/'/g, "\\'")}')">حذف</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" data-action="edit">تعديل</button>
+                        <button type="button" class="btn btn-sm btn-outline-danger" data-action="delete">حذف</button>
                     </div>
                 </div>
             `).join('');
+            for (const topic of topics) {
+                const row = document.getElementById(`topic-item-${topic.id}`);
+                row.querySelector('[data-action="edit"]').addEventListener('click', () => editTopic(topic.id, topic.name));
+                row.querySelector('[data-action="delete"]').addEventListener('click', () => deleteTopic(topic.id, topic.name));
+            }
         }
 
         async function addTopic() {

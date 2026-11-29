@@ -1,11 +1,103 @@
 import os
 import sqlite3
 import re
-from flask import Flask, render_template, request, jsonify
+import secrets
+from datetime import timedelta
+from functools import wraps
+from pathlib import Path
+from urllib.parse import urlsplit
+from flask import Flask, abort, jsonify, redirect, render_template, request, session, url_for
 
 app = Flask(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_NAME = os.path.join(BASE_DIR, "quran_corpus.db")
+app.config.update(
+    EDIT_PASSWORD_FILE=os.path.join(BASE_DIR, 'pass.txt'),
+    SECRET_KEY=os.environ.get('QURAN_SECRET_KEY') or secrets.token_hex(32),
+    SESSION_COOKIE_SAMESITE='Lax',
+    SESSION_COOKIE_SECURE=os.environ.get('QURAN_HTTPS_ONLY') == '1',
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+    SESSION_REFRESH_EACH_REQUEST=False,
+)
+
+EDIT_ENDPOINTS = ('edit_page', 'edit_ayah', 'topics_page')
+
+
+def editor_required(view):
+    @wraps(view)
+    def protected_view(*args, **kwargs):
+        if not session.get('editor'):
+            return redirect(url_for('edit_login', next=request.full_path.rstrip('?')))
+        return view(*args, **kwargs)
+    return protected_view
+
+
+@app.before_request
+def protect_api_writes():
+    if request.path.startswith('/api/') and request.method not in ('GET', 'HEAD', 'OPTIONS'):
+        if not session.get('editor'):
+            return jsonify(error='يجب تسجيل الدخول للتعديل.'), 401
+        # Browser forms cannot send JSON without a same-origin request or CORS preflight.
+        if not request.is_json:
+            return jsonify(error='Expected a JSON request.'), 415
+
+
+@app.after_request
+def prevent_editor_page_caching(response):
+    if request.endpoint in (*EDIT_ENDPOINTS, 'edit_login'):
+        response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@app.route('/edit/login', methods=['GET', 'POST'])
+def edit_login():
+    target = request.args.get('next', '')
+    allowed_paths = {url_for(endpoint) for endpoint in EDIT_ENDPOINTS}
+    # Use only a known local editor path and keep its reading-position query.
+    try:
+        parts = urlsplit(target)
+        if parts.scheme or parts.netloc or parts.path not in allowed_paths or not target.startswith(parts.path):
+            target = url_for('edit_page')
+    except ValueError:
+        target = url_for('edit_page')
+
+    if session.get('editor'):
+        return redirect(target)
+
+    error = None
+    status = 200
+    if request.method == 'POST':
+        check_form_token()
+        try:
+            password = Path(app.config['EDIT_PASSWORD_FILE']).read_text(encoding='utf-8').rstrip('\r\n')
+        except (OSError, UnicodeError):
+            password = ''
+        supplied = request.form.get('password', '')
+        if password and secrets.compare_digest(password.encode('utf-8'), supplied.encode('utf-8')):
+            session.clear()
+            session.permanent = True
+            session['editor'] = True
+            session['form_token'] = secrets.token_urlsafe(32)
+            return redirect(target, code=303)
+        error = 'كلمة المرور غير صحيحة.' if password else 'تسجيل الدخول للتعديل غير متاح حالياً.'
+        status = 401 if password else 503
+
+    if 'form_token' not in session:
+        session['form_token'] = secrets.token_urlsafe(32)
+    return render_template('edit_login.html', error=error), status
+
+
+def check_form_token():
+    token = session.get('form_token')
+    if not token or not secrets.compare_digest(token.encode(), request.form.get('form_token', '').encode()):
+        abort(400)
+
+
+@app.route('/edit/logout', methods=['POST'])
+def edit_logout():
+    check_form_token()
+    session.clear()
+    return redirect(url_for('index'), code=303)
 
 SURAH_NAMES = {
     1: "الفاتحة", 2: "البقرة", 3: "آل عمران", 4: "النساء", 5: "المائدة", 6: "الأنعام", 7: "الأعراف", 8: "الأنفال", 9: "التوبة", 10: "يونس",
@@ -270,11 +362,26 @@ def get_ayah_details(cursor, s, a):
 
 @app.route('/')
 def index():
-    return render_template('index.html')
+    # Keep existing bookmarked searches working after moving the ayah view.
+    if request.args.get('column') and request.args.get('query'):
+        return redirect(url_for('ayah_view', column=request.args['column'], query=request.args['query']))
+    return render_template('quran.html', editing=False)
+
+
+@app.route('/ayah')
+def ayah_view():
+    return render_template('index.html', editing=False)
+
+
+@app.route('/edit/ayah')
+@editor_required
+def edit_ayah():
+    return render_template('index.html', editing=True)
 
 @app.route('/topics')
+@editor_required
 def topics_page():
-    return render_template('topics.html')
+    return render_template('topics.html', editing=True)
 
 @app.route('/api/topics', methods=['GET'])
 def get_topics():
@@ -561,7 +668,13 @@ def update_word():
 
 @app.route('/quran')
 def quran_view():
-    return render_template('quran.html')
+    return render_template('quran.html', editing=False)
+
+
+@app.route('/edit/page')
+@editor_required
+def edit_page():
+    return render_template('quran.html', editing=True)
 
 import traceback
 
@@ -589,10 +702,11 @@ def get_page_ayah_bounds(page_num):
 def get_page_data():
     try:
         page_num = request.args.get('page', 1, type=int)
-        (start_s, start_a), (end_s, end_a) = get_page_ayah_bounds(page_num)
-
-        if not start_s:
+        start, end = get_page_ayah_bounds(page_num)
+        if start is None:
             return jsonify({"error": f"Invalid page number: {page_num}"}), 400
+        start_s, start_a = start
+        end_s, end_a = end
 
         conn = get_db_connection()
         cursor = conn.cursor()
@@ -657,4 +771,4 @@ def get_page_data():
         return jsonify({"error": str(e)}), 500
 
 if __name__ == '__main__':
-    app.run(debug=True, port=5000)
+    app.run(port=5000)

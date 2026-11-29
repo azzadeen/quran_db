@@ -151,15 +151,15 @@
     </style>
 </head>
 <body class="container py-4">
+    {% include '_navigation.html' %}
 
     <!-- Top Action Bar -->
     <div class="d-flex justify-content-between align-items-center mb-4">
-        <h2>📖 المصحف الشريف (عرض الصفحة)</h2>
+        <h2>المصحف الشريف ({{ 'تعديل الصفحة' if editing else 'عرض الصفحة' }})</h2>
         <div>
             <button class="btn btn-primary px-3 me-2" data-bs-toggle="modal" data-bs-target="#searchModal">
                 🔍 فتح البحث
             </button>
-            <a href="/" class="btn btn-outline-secondary">محلل اللسان ⚙️</a>
         </div>
     </div>
 
@@ -345,15 +345,17 @@
                 }
             } else {
                 const savedPage = parseInt(localStorage.getItem('lastQuranPage'), 10);
-                if (savedPage && !isNaN(savedPage)) {
+                if (savedPage >= 1 && savedPage <= 604) {
                     targetPage = savedPage;
                 }
             }
         
             // Set the global currentPage tracker explicitly
-            currentPage = targetPage;
+            currentPage = Math.min(604, Math.max(1, targetPage));
             
             document.getElementById('page-input').value = currentPage;
+            document.getElementById('btn-prev-page').disabled = currentPage === 1;
+            document.getElementById('btn-next-page').disabled = currentPage === 604;
             await loadPage(currentPage);
         
             // Auto-scroll and focus on selected verse
@@ -379,6 +381,9 @@
             if (pageNum > 604) pageNum = 604;
             
             currentPage = pageNum;
+            selectedAyahKey = null;
+            document.getElementById('selected-ayah-analysis-container').innerHTML =
+                '<div class="alert alert-secondary text-center">انقر على أي آية لعرض تفاصيلها.</div>';
             document.getElementById('page-input').value = currentPage;
             document.getElementById('btn-prev-page').disabled = (currentPage === 1);
             document.getElementById('btn-next-page').disabled = (currentPage === 604);
@@ -402,6 +407,7 @@
             }
 
             const data = await res.json(); // { page: N, surahs: [...], ayahs: [{surah, ayah, full_text, surah_name}, ...] }
+            if (pageNum !== currentPage) return;
             
             document.getElementById('header-page-num').innerText = `صفحة ${data.page}`;
             document.getElementById('header-surah-name').innerText = data.surahs ? data.surahs.join(' - ') : '';
@@ -428,6 +434,7 @@
                 }
         
                 syncNavDropdowns(activeSurah, activeAyah);
+                updateReadingLinks(pageNum, activeSurah, activeAyah);
             }
             
             let contentHtml = '<div class="quran-page-frame">';
@@ -438,7 +445,7 @@
                 if (a.ayah === 1) {
                     contentHtml += `
                         <div class="surah-header-banner">
-                            سُورَةُ ${a.surah_name || ('سورة ' + a.surah)}
+                            سُورَةُ ${escapeHtml(a.surah_name || ('سورة ' + a.surah))}
                         </div>
                     `;
                     // Insert Basmala below header for all Surahs except 1 (Fatiha) and 9 (Tawbah)
@@ -454,7 +461,7 @@
                     <span class="quran-span-ayah ${selClass}" 
                           id="span-ayah-${a.surah}-${a.ayah}"
                           onclick="selectAyah(${a.surah}, ${a.ayah})">
-                        ${a.full_text}
+                        ${escapeHtml(a.full_text)}
                         <span class="ayah-badge">${convertToArabicNumerals(a.ayah)}</span>
                     </span>
                 `;
@@ -489,6 +496,11 @@
             const res = await fetch(`/api/ayah?surah=${surah}&ayah=${ayah}`);
             if (res.ok) {
                 const data = await res.json();
+                if (selectedAyahKey !== `${surah}:${ayah}`) return;
+                updateReadingLinks(data.page, surah, ayah);
+                if (data.page === currentPage) {
+                    history.replaceState(null, '', `${location.pathname}?page=${currentPage}&surah=${surah}&ayah=${ayah}`);
+                }
                 analysisContainer.innerHTML = renderAyahCard(data);
                 analysisContainer.scrollIntoView({ behavior: 'smooth', block: 'start' });
             } else {
@@ -532,10 +544,10 @@
             resultsContainer.innerHTML = data.results.map(r => `
                 <div class="list-group-item search-result-item p-3 border-bottom" onclick="onSearchResultClick(${r.surah}, ${r.ayah}, ${r.page || 1})">
                     <div class="d-flex justify-content-between align-items-center mb-1">
-                        <strong class="text-primary">${r.surah_name} [${r.surah}:${r.ayah}]</strong>
+                        <strong class="text-primary">${escapeHtml(r.surah_name)} [${r.surah}:${r.ayah}]</strong>
                         <span class="badge bg-secondary">صفحة ${r.page || '-'}</span>
                     </div>
-                    <div class="quran-text text-dark">${r.full_text}</div>
+                    <div class="quran-text text-dark">${escapeHtml(r.full_text)}</div>
                 </div>
             `).join('');
         }
@@ -551,46 +563,49 @@
 
         // Complete Ayah Card Render Logic from index.html
         function renderAyahCard(r) {
-            const topicTags = allTopics.map(t => {
+            const topicTags = allTopics.filter(t => {{ 'true' if editing else 'r.assigned_topic_ids.includes(t.id)' }}).map(t => {
                 const isAssigned = r.assigned_topic_ids.includes(t.id);
                 const statusClass = isAssigned ? 'active' : 'inactive';
                 return `
-                    <span class="badge rounded-pill topic-tag ${statusClass} me-1 mb-1" 
+                    <span class="badge rounded-pill {{ 'topic-tag ${statusClass}' if editing else 'bg-secondary' }} me-1 mb-1"
+                          {% if editing %}
                           data-topic-id="${t.id}"
-                          onclick="toggleAyahTopic(${r.surah}, ${r.ayah}, ${t.id}, this)">
-                        ${t.name}
+                          onclick="toggleAyahTopic(${r.surah}, ${r.ayah}, ${t.id}, this)"{% endif %}>
+                        ${escapeHtml(t.name)}
                     </span>
                 `;
             }).join('');
 
             const notesList = (r.notes || []).map(n => `
                 <li class="list-group-item d-flex justify-content-between align-items-start bg-white" id="note-item-${n.id}">
-                    <div class="note-item me-2 text-wrap">${n.note_text}</div>
+                    <div class="note-item me-2 text-wrap">${escapeHtml(n.note_text)}</div>
+                    {% if editing %}
                     <button class="btn btn-sm btn-outline-danger py-0 px-2 ms-2" onclick="deleteNote(${n.id})">حذف</button>
+                    {% endif %}
                 </li>
             `).join('');
 
             const customLinksHtml = (r.custom_links || []).map(link => `
                 <div class="p-2 border-bottom bg-white rounded mb-2 d-flex flex-wrap justify-content-between align-items-center" id="custom-link-${link.link_id}">
                     <div>
-                        <span class="badge bg-dark me-1">${link.linked_surah_name || 'سورة'} [${link.linked_surah}:${link.linked_ayah}]</span>
-                        <span class="quran-text me-2">${link.linked_text}</span>
-                        ${link.link_comment ? `<div class="text-muted small mt-1">💡 <em>${link.link_comment}</em></div>` : ''}
+                        <button type="button" class="btn btn-sm btn-dark me-1" onclick="navigateToAyah(${link.linked_surah}, ${link.linked_ayah}, ${link.page})">${escapeHtml(link.linked_surah_name || 'سورة')} [${link.linked_surah}:${link.linked_ayah}]</button>
+                        <span class="quran-text me-2">${escapeHtml(link.linked_text)}</span>
+                        ${link.link_comment ? `<div class="text-muted small mt-1">💡 <em>${escapeHtml(link.link_comment)}</em></div>` : ''}
                     </div>
-                    <button class="btn btn-sm btn-outline-danger py-0 px-2 ms-2" onclick="deleteCustomLink(${link.link_id}, ${r.surah}, ${r.ayah})">حذف الربط</button>
+                    {% if editing %}<button class="btn btn-sm btn-outline-danger py-0 px-2 ms-2" onclick="deleteCustomLink(${link.link_id}, ${r.surah}, ${r.ayah})">حذف الربط</button>{% endif %}
                 </div>
             `).join('');
 
             const relatedAyahsHtml = (r.related_ayahs || []).map(rel => {
                 const relTopicBadges = (rel.topics && rel.topics.length > 0) 
-                    ? rel.topics.map(tName => `<span class="badge bg-secondary ms-1">${tName}</span>`).join('')
+                    ? rel.topics.map(tName => `<span class="badge bg-secondary ms-1">${escapeHtml(tName)}</span>`).join('')
                     : '<span class="badge bg-light text-dark ms-1">بدون موضوع</span>';
 
                 return `
                     <div class="p-2 border-bottom bg-white rounded mb-1 d-flex flex-wrap justify-content-between align-items-center">
                         <div>
                             <span class="badge bg-primary me-2">آية ${rel.ayah}</span>
-                            <span class="quran-text">${rel.full_text}</span>
+                            <span class="quran-text">${escapeHtml(rel.full_text)}</span>
                         </div>
                         <div class="mt-1 mt-md-0">${relTopicBadges}</div>
                     </div>
@@ -600,10 +615,8 @@
             const rows = r.words.map(w => `
                 <tr>
                     <td class="text-muted small">${w.word_num}</td>
-                    <td class="quran-text fw-bold">${w.word_text}</td>
-                    <td class="editable" contenteditable="true" onblur="updateWordField(${w.id}, 'source_word', this)">${w.source_word || ''}</td>
-                    <td class="editable" contenteditable="true" onblur="updateWordField(${w.id}, 'wazn', this)">${w.wazn || ''}</td>
-                    <td class="editable" contenteditable="true" onblur="updateWordField(${w.id}, 'meaning', this)">${w.meaning || ''}</td>
+                    <td class="quran-text fw-bold">${escapeHtml(w.word_text)}</td>
+                    ${['source_word', 'wazn', 'meaning'].map(field => `<td {% if editing %}class="editable" contenteditable="plaintext-only" onblur="updateWordField(${w.id}, '${field}', this)"{% endif %}>${escapeHtml(w[field])}</td>`).join('')}
                 </tr>
             `).join('');
 
@@ -613,8 +626,8 @@
                 <div class="card mb-3 shadow" id="ayah-card-${r.surah}-${r.ayah}">
                     <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center py-3">
                         <div>
-                            <strong class="fs-5 text-warning">${r.surah_name} [${r.surah}:${r.ayah}]</strong>
-                            <span class="quran-text ms-3">${r.full_text}</span>
+                            <strong class="fs-5 text-warning">${escapeHtml(r.surah_name)} [${r.surah}:${r.ayah}]</strong>
+                            <span class="quran-text ms-3">${escapeHtml(r.full_text)}</span>
                         </div>
                     </div>
                     
@@ -622,26 +635,28 @@
                         <!-- Plain Text Row -->
                         <div class="alert alert-light border mb-3 py-2 text-dark">
                             <strong class="text-secondary small d-block mb-1">النص المبسط (بدون تشكيل):</strong>
-                            <span class="quran-text">${r.clean_text || '—'} (${r.ayah})</span>
+                            <span class="quran-text">${escapeHtml(r.clean_text || '—')} (${r.ayah})</span>
                         </div>
 
                         <!-- Navigation Bar & Related Switch -->
                         <div class="d-flex justify-content-between align-items-center bg-light border rounded p-2 mb-3 flex-wrap">
                             <button class="btn btn-outline-primary btn-sm nav-arrow-btn" 
                                     title="الآية السابقة"
-                                    onclick="selectAyah(${r.surah}, ${r.ayah - 1}, true)">
+                                    ${r.ayah <= 1 ? 'disabled' : ''}
+                                    onclick="jumpToVerse(${r.surah}, ${r.ayah - 1})">
                                 →
                             </button>
                             <div class="text-center px-2">
                                 <span class="fw-bold text-secondary small">التصفح: </span>
-                                <span class="quran-text px-2">${r.full_text} (${r.ayah})</span>
+                                <span class="quran-text px-2">${escapeHtml(r.full_text)} (${r.ayah})</span>
                             </div>
                             <button class="btn btn-outline-primary btn-sm nav-arrow-btn" 
                                     title="الآية التالية"
-                                    onclick="selectAyah(${r.surah}, ${r.ayah + 1}, true)">
+                                    ${r.ayah >= SURAH_LIST[r.surah - 1].ayahs ? 'disabled' : ''}
+                                    onclick="jumpToVerse(${r.surah}, ${r.ayah + 1})">
                                 ←
                             </button>
-                            <div class="w-100 border-top mt-2 pt-2 d-flex justify-content-center">
+                            {% if editing %}<div class="w-100 border-top mt-2 pt-2 d-flex justify-content-center">
                                 <div class="form-check form-switch">
                                     <input class="form-check-input" type="checkbox" id="rel-check-${r.surah}-${r.ayah}" 
                                            ${r.is_related_to_prev ? 'checked' : ''} 
@@ -650,13 +665,15 @@
                                         مرتبطة بالآية السابقة (${r.ayah - 1})
                                     </label>
                                 </div>
-                            </div>
+                            </div>{% else %}
+                            ${r.is_related_to_prev ? '<div class="w-100 text-muted small mt-2">مرتبطة بالآية السابقة</div>' : ''}
+                            {% endif %}
                         </div>
 
                         <!-- Topic Tags -->
                         <div class="mb-3 p-2 bg-light rounded border">
-                            <small class="text-muted d-block mb-2 fw-bold">مواضيع الآية (انقر للربط/الإلغاء):</small>
-                            <div class="d-flex flex-wrap align-items-center">${topicTags}</div>
+                            <small class="text-muted d-block mb-2 fw-bold">مواضيع الآية{% if editing %} (انقر للربط/الإلغاء){% endif %}:</small>
+                            <div class="d-flex flex-wrap align-items-center">${topicTags || 'لا توجد مواضيع مرتبطة.'}</div>
                         </div>
 
                         <!-- Custom Links Section -->
@@ -665,7 +682,7 @@
                             <div id="custom-links-container-${r.surah}-${r.ayah}">
                                 ${customLinksHtml.length > 0 ? customLinksHtml : '<div class="text-muted small mb-2 no-links-placeholder">لا توجد روابط مخصصة لهذه الآية.</div>'}
                             </div>
-                            <div class="row g-2 mt-2">
+                            {% if editing %}<div class="row g-2 mt-2">
                                 <div class="col-md-3">
                                     <select class="form-select form-select-sm" id="link-target-surah-${r.surah}-${r.ayah}" onchange="updateTargetAyahDropdown(${r.surah}, ${r.ayah})">
                                         <option value="">اختر السورة Target</option>
@@ -686,7 +703,7 @@
                                 <div class="col-12">
                                     <div id="link-preview-text-${r.surah}-${r.ayah}" class="quran-text text-dark mt-1 p-2 bg-white rounded border d-none"></div>
                                 </div>
-                            </div>
+                            </div>{% endif %}
                         </div>
 
                         <!-- Notes Section -->
@@ -695,10 +712,10 @@
                             <ul class="list-group mb-2" id="notes-list-${r.surah}-${r.ayah}">
                                 ${notesList.length > 0 ? notesList : '<li class="list-group-item text-muted small no-notes-placeholder">لا توجد ملاحظات لهذه الآية بعد.</li>'}
                             </ul>
-                            <div class="input-group">
+                            {% if editing %}<div class="input-group">
                                 <textarea class="form-control" id="note-input-${r.surah}-${r.ayah}" rows="2" placeholder="أضف ملاحظة طويلة أو تعليقًا جديدًا..."></textarea>
                                 <button class="btn btn-success" onclick="addNote(${r.surah}, ${r.ayah})">إضافة ملاحظة</button>
-                            </div>
+                            </div>{% endif %}
                         </div>
 
                         <!-- Direct Connected Related Ayahs -->
@@ -729,6 +746,7 @@
             `;
         }
 
+        {% if editing %}
         // Target Ayah Dropdown & Preview Helpers
         function updateTargetAyahDropdown(surah, ayah) {
             const surahSelect = document.getElementById(`link-target-surah-${surah}-${ayah}`);
@@ -774,7 +792,7 @@
             const res = await fetch(`/api/ayah?surah=${targetSurah}&ayah=${targetAyah}`);
             if (res.ok) {
                 const data = await res.json();
-                previewDiv.innerHTML = `📖 <strong>${data.surah_name} [${data.surah}:${data.ayah}]:</strong> ${data.full_text}`;
+                previewDiv.innerHTML = `📖 <strong>${escapeHtml(data.surah_name)} [${data.surah}:${data.ayah}]:</strong> ${escapeHtml(data.full_text)}`;
             } else {
                 previewDiv.innerHTML = '<span class="text-danger small">تعذر تحميل نص الآية المستهدفة.</span>';
             }
@@ -902,6 +920,8 @@
                 body: JSON.stringify({ id, field, value })
             });
         }
+        {% endif %}
+
         // Fallback function in JS if server page resolution is missing
         function getPageFromSurahAyah(surah, ayah) {
             const target = [surah, ayah];
@@ -970,6 +990,10 @@
                 return;
             }
         
+            await jumpToVerse(surah, ayah);
+        }
+
+        async function jumpToVerse(surah, ayah) {
             // Attempt to query backend API for exact page mapping
             let targetPage = null;
             try {

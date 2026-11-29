@@ -1,0 +1,41 @@
+<nav class="d-flex flex-wrap align-items-center gap-2 border-bottom pb-3 mb-4" aria-label="التنقل في الموقع">
+    {% for endpoint, label, position in [
+        ('index', 'عرض الصفحة', 'page'),
+        ('ayah_view', 'عرض آية', 'ayah'),
+        ('edit_ayah', 'تعديل الآية', 'ayah'),
+        ('edit_page', 'تعديل الصفحة', 'page'),
+        ('topics_page', 'تعديل المواضيع', '')
+    ] %}
+        {% set active = request.endpoint == endpoint or (endpoint == 'index' and request.endpoint == 'quran_view') %}
+        <a href="{{ url_for(endpoint) }}" class="btn btn-sm {{ 'btn-primary' if active else 'btn-outline-secondary' }}"
+           {% if active %}aria-current="page"{% endif %}
+           {% if position %}data-reading-position="{{ position }}"{% endif %}>{{ label }}</a>
+    {% endfor %}
+    {% if session.get('editor') %}
+        <form class="m-0" method="post" action="{{ url_for('edit_logout') }}">
+            <input type="hidden" name="form_token" value="{{ session['form_token'] }}">
+            <button class="btn btn-sm btn-outline-danger" type="submit">إنهاء التعديل</button>
+        </form>
+    {% endif %}
+</nav>
+<script>
+    function updateReadingLinks(page, surah, ayah) {
+        document.querySelectorAll('[data-reading-position]').forEach(link => {
+            const url = new URL(link.href);
+            if (page && link.dataset.readingPosition === 'page') url.searchParams.set('page', page);
+            if (surah && ayah) {
+                url.searchParams.set('surah', surah);
+                url.searchParams.set('ayah', ayah);
+            } else {
+                url.searchParams.delete('surah');
+                url.searchParams.delete('ayah');
+            }
+            link.href = url.href;
+        });
+    }
+
+    function escapeHtml(value) {
+        const entities = {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'};
+        return String(value ?? '').replace(/[&<>"']/g, character => entities[character]);
+    }
+</script>
