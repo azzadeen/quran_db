@@ -350,7 +350,10 @@
                         <span class="quran-text me-2">${escapeHtml(link.linked_text)}</span>
                         ${link.link_comment ? `<div class="text-muted small mt-1">💡 <em>${escapeHtml(link.link_comment)}</em></div>` : ''}
                     </div>
-                    {% if editing %}<button class="btn btn-sm btn-outline-danger py-0 px-2 ms-2" onclick="deleteCustomLink(${link.link_id}, ${r.surah}, ${r.ayah})">حذف الربط</button>{% endif %}
+                    <div class="d-flex gap-2 mt-2 mt-md-0">
+                        <a class="btn btn-sm btn-primary" href="${pageViewUrl}?page=${link.page}&amp;surah=${link.linked_surah}&amp;ayah=${link.linked_ayah}">الانتقال للصفحة ${link.page}</a>
+                        {% if editing %}<button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteCustomLink(${link.link_id}, ${r.surah}, ${r.ayah})">حذف الربط</button>{% endif %}
+                    </div>
                 </div>
             `).join('');
         
