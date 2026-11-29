@@ -7,8 +7,13 @@ from functools import wraps
 from pathlib import Path
 from urllib.parse import urlsplit
 from flask import Flask, abort, jsonify, redirect, render_template, request, session, url_for
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 app = Flask(__name__)
+if os.environ.get('QURAN_TRUST_PROXY_PREFIX') == '1':
+    # The reverse proxy must overwrite X-Forwarded-Prefix and strip it from PATH_INFO.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=0, x_proto=0, x_prefix=1)
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_NAME = os.path.join(BASE_DIR, "quran_corpus.db")
 app.config.update(
@@ -27,7 +32,8 @@ def editor_required(view):
     @wraps(view)
     def protected_view(*args, **kwargs):
         if not session.get('editor'):
-            return redirect(url_for('edit_login', next=request.full_path.rstrip('?')))
+            target = request.script_root + (request.full_path if request.query_string else request.path)
+            return redirect(url_for('edit_login', next=target))
         return view(*args, **kwargs)
     return protected_view
 

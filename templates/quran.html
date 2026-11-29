@@ -365,7 +365,7 @@
         });
         
         async function loadTopics() {
-            const res = await fetch('/api/topics');
+            const res = await fetch({{ url_for('get_topics') | tojson }});
             allTopics = await res.json();
         }
 
@@ -400,7 +400,7 @@
             const container = document.getElementById('quran-page-content');
             container.innerHTML = '<div class="text-center py-5"><div class="spinner-border text-primary"></div></div>';
 
-            const res = await fetch(`/api/page?page=${pageNum}`);
+            const res = await fetch({{ url_for('get_page_data') | tojson }} + `?page=${pageNum}`);
             if(!res.ok) {
                 container.innerHTML = '<div class="alert alert-danger text-center">تعذر تحميل بيانات الصفحة.</div>';
                 return;
@@ -493,7 +493,7 @@
             const analysisContainer = document.getElementById('selected-ayah-analysis-container');
             analysisContainer.innerHTML = '<div class="text-center py-4"><div class="spinner-border text-primary"></div></div>';
 
-            const res = await fetch(`/api/ayah?surah=${surah}&ayah=${ayah}`);
+            const res = await fetch({{ url_for('get_single_ayah') | tojson }} + `?surah=${surah}&ayah=${ayah}`);
             if (res.ok) {
                 const data = await res.json();
                 if (selectedAyahKey !== `${surah}:${ayah}`) return;
@@ -527,7 +527,7 @@
             resultsContainer.innerHTML = '<div class="text-center py-4"><div class="spinner-border text-primary"></div></div>';
             statsContainer.innerHTML = '';
 
-            const res = await fetch(`/api/search?column=${col}&query=${encodeURIComponent(q)}`);
+            const res = await fetch({{ url_for('search') | tojson }} + `?column=${col}&query=${encodeURIComponent(q)}`);
             const data = await res.json();
 
             if(!data.results || data.results.length === 0) {
@@ -792,7 +792,7 @@
             previewDiv.innerHTML = '<span class="spinner-border spinner-border-sm text-secondary"></span> جارٍ تحميل نص الآية...';
             previewDiv.classList.remove('d-none');
 
-            const res = await fetch(`/api/ayah?surah=${targetSurah}&ayah=${targetAyah}`);
+            const res = await fetch({{ url_for('get_single_ayah') | tojson }} + `?surah=${targetSurah}&ayah=${targetAyah}`);
             if (res.ok) {
                 const data = await res.json();
                 previewDiv.innerHTML = `📖 <strong>${escapeHtml(data.surah_name)} [${data.surah}:${data.ayah}]:</strong> ${escapeHtml(data.full_text)}`;
@@ -812,7 +812,7 @@
                 return;
             }
 
-            const res = await fetch('/api/add_custom_link', {
+            const res = await fetch({{ url_for('add_custom_link') | tojson }}, {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({
@@ -835,7 +835,7 @@
         async function deleteCustomLink(linkId, currentSurah, currentAyah) {
             if (!confirm('هل أنت تأكد من حذف هذا الرابط؟')) return;
 
-            const res = await fetch('/api/delete_custom_link', {
+            const res = await fetch({{ url_for('delete_custom_link') | tojson }}, {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({ link_id: linkId, current_surah: currentSurah, current_ayah: currentAyah })
@@ -850,7 +850,7 @@
         }
 
         async function toggleRelation(surah, ayah, isRelated) {
-            const res = await fetch('/api/toggle_ayah_relation', {
+            const res = await fetch({{ url_for('toggle_ayah_relation') | tojson }}, {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({ surah, ayah, is_related: isRelated })
@@ -867,7 +867,7 @@
             const text = textarea.value.trim();
             if (!text) return;
 
-            const res = await fetch('/api/add_ayah_note', {
+            const res = await fetch({{ url_for('add_ayah_note') | tojson }}, {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({ surah, ayah, note_text: text })
@@ -881,7 +881,7 @@
         async function deleteNote(noteId) {
             if (!confirm('هل أنت تأكد من حذف هذه الملاحظة؟')) return;
 
-            const res = await fetch('/api/delete_ayah_note', {
+            const res = await fetch({{ url_for('delete_ayah_note') | tojson }}, {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({ id: noteId })
@@ -901,7 +901,7 @@
             const activeTags = container.querySelectorAll('.topic-tag.active');
             const topic_ids = Array.from(activeTags).map(tag => parseInt(tag.getAttribute('data-topic-id')));
 
-            const res = await fetch('/api/update_ayah_topics', {
+            const res = await fetch({{ url_for('update_ayah_topics') | tojson }}, {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({ surah, ayah, topic_ids })
@@ -917,7 +917,7 @@
 
         async function updateWordField(id, field, elem) {
             const value = elem.innerText.trim();
-            await fetch('/api/update_word', {
+            await fetch({{ url_for('update_word') | tojson }}, {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({ id, field, value })
@@ -1000,7 +1000,7 @@
             // Attempt to query backend API for exact page mapping
             let targetPage = null;
             try {
-                const res = await fetch(`/api/ayah?surah=${surah}&ayah=${ayah}`);
+                const res = await fetch({{ url_for('get_single_ayah') | tojson }} + `?surah=${surah}&ayah=${ayah}`);
                 if (res.ok) {
                     const data = await res.json();
                     targetPage = data.page;
