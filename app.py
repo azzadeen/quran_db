@@ -3,11 +3,14 @@ import sqlite3
 import re
 import secrets
 from datetime import timedelta
+from contextlib import closing
 from functools import wraps
+from itertools import groupby
 from pathlib import Path
 from urllib.parse import urlsplit
 from flask import Flask, abort, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
+from study import register_study
 
 app = Flask(__name__)
 if os.environ.get('QURAN_TRUST_PROXY_PREFIX') == '1':
@@ -25,7 +28,7 @@ app.config.update(
     SESSION_REFRESH_EACH_REQUEST=False,
 )
 
-EDIT_ENDPOINTS = ('edit_page', 'edit_ayah', 'topics_page')
+EDIT_ENDPOINTS = ('edit_page', 'topics_page')
 
 
 def editor_required(view):
@@ -368,26 +371,56 @@ def get_ayah_details(cursor, s, a):
 
 @app.route('/')
 def index():
-    # Keep existing bookmarked searches working after moving the ayah view.
-    if request.args.get('column') and request.args.get('query'):
-        return redirect(url_for('ayah_view', column=request.args['column'], query=request.args['query']))
     return render_template('quran.html', editing=False)
 
 
 @app.route('/ayah')
 def ayah_view():
-    return render_template('index.html', editing=False)
+    return redirect(url_for('index', **reader_bookmark_args()))
 
 
 @app.route('/edit/ayah')
-@editor_required
 def edit_ayah():
-    return render_template('index.html', editing=True)
+    return redirect(url_for('edit_page', **reader_bookmark_args()))
+
+
+def reader_bookmark_args():
+    return {key: request.args[key] for key in ('page', 'surah', 'ayah', 'column', 'query') if key in request.args}
 
 @app.route('/topics')
 @editor_required
 def topics_page():
     return render_template('topics.html', editing=True)
+
+
+@app.get('/topics/view')
+def topic_ayahs():
+    topic_id = request.args.get('topic', type=int)
+    if 'topic' in request.args and topic_id is None:
+        abort(404)
+    batch_size = 40
+    with closing(get_db_connection()) as conn:
+        topics = conn.execute('SELECT id, name FROM topics ORDER BY name, id').fetchall()
+        topic = next((t for t in topics if t['id'] == topic_id), None)
+        if topic_id is not None and topic is None:
+            abort(404)
+        total = conn.execute('SELECT COUNT(*) FROM ayah_topics WHERE topic_id = ?', (topic_id,)).fetchone()[0]
+        pages = max(1, (total + batch_size - 1) // batch_size)
+        batch = min(pages, max(1, request.args.get('batch', 1, type=int)))
+        rows = conn.execute('''
+            WITH assigned AS (
+                SELECT surah, ayah FROM ayah_topics WHERE topic_id = ?
+                ORDER BY surah, ayah LIMIT ? OFFSET ?
+            )
+            SELECT w.surah, w.ayah, w.word_text FROM assigned a
+            JOIN words w ON (w.surah, w.ayah) = (a.surah, a.ayah)
+            ORDER BY w.surah, w.ayah, w.word_num, w.id
+        ''', (topic_id, batch_size, (batch - 1) * batch_size)).fetchall()
+    ayahs = [dict(surah=s, ayah=a, name=SURAH_NAMES[s], page=get_page_number(s, a),
+                  text=' '.join(word['word_text'] for word in group))
+             for (s, a), group in groupby(rows, lambda row: (row['surah'], row['ayah']))]
+    return render_template('topic_ayahs.html', topics=topics, topic=topic, ayahs=ayahs,
+                           total=total, batch=batch, pages=pages)
 
 @app.route('/api/topics', methods=['GET'])
 def get_topics():
@@ -775,6 +808,8 @@ def get_page_data():
         traceback.print_exc()
         print("---------------------------\n")
         return jsonify({"error": str(e)}), 500
+
+register_study(app, get_db_connection, SURAH_NAMES, MADANI_PAGE_STARTS)
 
 if __name__ == '__main__':
     app.run(port=5000)

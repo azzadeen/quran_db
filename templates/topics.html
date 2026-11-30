@@ -70,7 +70,7 @@
     </div>
 
     <script>
-        const ayahViewUrl = {{ url_for('ayah_view') | tojson }};
+        const topicAyahsUrl = {{ url_for('topic_ayahs') | tojson }};
         document.addEventListener('DOMContentLoaded', loadTopics);
 
         async function loadTopics() {
@@ -85,10 +85,10 @@
 
             listDiv.innerHTML = topics.map(t => `
                 <div class="list-group-item d-flex justify-content-between align-items-center bg-white" id="topic-item-${t.id}">
-                    <a href="${ayahViewUrl}?column=topic&query=${encodeURIComponent(t.name)}"
+                    <a href="${topicAyahsUrl}?topic=${t.id}"
                        class="badge bg-primary fs-6 text-decoration-none topic-badge-clickable py-2 px-3"
-                       title="اضغط للبحث عن الآيات المتعلقة بهذا الموضوع">
-                        🔍 ${escapeHtml(t.name)}
+                       title="عرض آيات هذا الموضوع">
+                        ${escapeHtml(t.name)}
                     </a>
                     <div class="d-flex gap-2">
                         <button type="button" class="btn btn-sm btn-outline-secondary" data-action="edit">تعديل</button>

@@ -153,15 +153,7 @@
 <body class="container py-4">
     {% include '_navigation.html' %}
 
-    <!-- Top Action Bar -->
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <h2>المصحف الشريف ({{ 'تعديل الصفحة' if editing else 'عرض الصفحة' }})</h2>
-        <div>
-            <button class="btn btn-primary px-3 me-2" data-bs-toggle="modal" data-bs-target="#searchModal">
-                🔍 فتح البحث
-            </button>
-        </div>
-    </div>
+    <h2 class="mb-4">المصحف الشريف ({{ 'تعديل الصفحة' if editing else 'عرض الصفحة' }})</h2>
 
     <!-- Page Selector Controls (Fixed RTL positions & direct input) -->
     <div class="card p-3 mb-4 shadow-sm bg-white">
@@ -224,6 +216,7 @@
         </div>
     </div>
 
+    <p id="reader-status" role="status" class="text-danger"></p>
     <!-- Ayah Analysis & Metadata Panel -->
     <div id="selected-ayah-analysis-container" class="mt-4">
         <div class="alert alert-secondary text-center">
@@ -262,10 +255,31 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="{{ url_for('static', filename='page_word_search.js') }}"></script>
     <script>
         let currentPage = 1;
         let selectedAyahKey = null; // "surah:ayah"
         let allTopics = [];
+        let navigationTicket = 0;
+        const analysisContainer = document.getElementById('selected-ayah-analysis-container');
+        const ayahApi = {{ url_for('get_single_ayah') | tojson }};
+        const pageWordSearch = createPageWordSearch({
+            modes: {{ reader_search_modes | tojson }},
+            searchApi: {{ url_for('study.reader_search') | tojson }},
+            ayahApi,
+            navigate: (s, a, page) => navigateToAyah(s, a, page),
+            {% if editing %}
+            editor: {
+                topicsApi: {{ url_for('get_topics') | tojson }},
+                createTopicApi: {{ url_for('add_topic') | tojson }},
+                setTopicsApi: {{ url_for('update_ayah_topics') | tojson }},
+                linkApi: {{ url_for('add_custom_link') | tojson }},
+                noteApi: {{ url_for('add_ayah_note') | tojson }},
+                refreshTopics: topics => { allTopics = topics; },
+                refreshFocal: data => replaceAyahCard(data),
+            },
+            {% endif %}
+        });
 
         const SURAH_LIST = [
             { num: 1, name: "الفاتحة", ayahs: 7 }, { num: 2, name: "البقرة", ayahs: 286 },
@@ -330,7 +344,7 @@
 
         document.addEventListener('DOMContentLoaded', async () => {
             initSurahDropdown(); // Initialize Surah dropdown items
-            await loadTopics();
+            try { await loadTopics(); } catch (error) { console.warn('Could not load topics', error); }
         
             const urlParams = new URLSearchParams(window.location.search);
             const paramPage = parseInt(urlParams.get('page'), 10);
@@ -340,11 +354,9 @@
         
             if (paramPage && !isNaN(paramPage)) {
                 targetPage = paramPage;
-                if (paramSurah && paramAyah) {
-                    selectedAyahKey = `${paramSurah}:${paramAyah}`;
-                }
             } else {
-                const savedPage = parseInt(localStorage.getItem('lastQuranPage'), 10);
+                let savedPage;
+                try { savedPage = parseInt(localStorage.getItem('lastQuranPage'), 10); } catch {}
                 if (savedPage >= 1 && savedPage <= 604) {
                     targetPage = savedPage;
                 }
@@ -356,11 +368,18 @@
             document.getElementById('page-input').value = currentPage;
             document.getElementById('btn-prev-page').disabled = currentPage === 1;
             document.getElementById('btn-next-page').disabled = currentPage === 604;
-            await loadPage(currentPage);
-        
-            // Auto-scroll and focus on selected verse
-            if (paramSurah && paramAyah) {
-                selectAyah(paramSurah, paramAyah, true);
+            if (paramSurah && paramAyah && SURAH_LIST[paramSurah - 1]?.ayahs >= paramAyah && paramAyah > 0) {
+                await navigateToAyah(paramSurah, paramAyah, null);
+            } else await changePage(currentPage);
+
+            const query = urlParams.get('query');
+            if (urlParams.get('search') === '1' || query) {
+                const column = document.getElementById('modal-search-column');
+                const type = urlParams.get('column');
+                if (Array.from(column.options).some(option => option.value === type)) column.value = type;
+                if (query) document.getElementById('modal-search-query').value = query;
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('searchModal')).show();
+                if (query) doModalSearch();
             }
         });
         
@@ -377,37 +396,35 @@
         }
 
         async function changePage(pageNum) {
-            if (pageNum < 1) pageNum = 1;
-            if (pageNum > 604) pageNum = 604;
-            
-            currentPage = pageNum;
-            selectedAyahKey = null;
-            document.getElementById('selected-ayah-analysis-container').innerHTML =
-                '<div class="alert alert-secondary text-center">انقر على أي آية لعرض تفاصيلها.</div>';
+            pageNum = Math.max(1, Math.min(604, pageNum));
+            const ticket = ++navigationTicket;
+            document.getElementById('reader-status').textContent = '';
+            try {
+                const data = await fetchPage(pageNum);
+                if (ticket !== navigationTicket) return;
+                selectedAyahKey = null;
+                renderPage(data);
+                pageWordSearch.reset();
+                analysisContainer.innerHTML = '<div class="alert alert-secondary text-center">انقر على أي آية لعرض تفاصيلها.</div>';
+                history.replaceState(null, '', `${location.pathname}?page=${currentPage}`);
+            } catch {
+                if (ticket === navigationTicket) showReaderError('تعذّر تحميل الصفحة.');
+            }
+        }
+
+        async function fetchPage(pageNum) {
+            const res = await fetch({{ url_for('get_page_data') | tojson }} + `?page=${pageNum}`);
+            if (!res.ok) throw new Error('Page request failed');
+            return res.json();
+        }
+
+        function renderPage(data) {
+            currentPage = data.page;
+            try { localStorage.setItem('lastQuranPage', currentPage); } catch {}
             document.getElementById('page-input').value = currentPage;
             document.getElementById('btn-prev-page').disabled = (currentPage === 1);
             document.getElementById('btn-next-page').disabled = (currentPage === 604);
-        
-            // Update URL query string without reloading the page
-            const newUrl = `${window.location.pathname}?page=${currentPage}`;
-            window.history.replaceState({ path: newUrl }, '', newUrl);
-        
-            await loadPage(currentPage);
-        }
-        
-        async function loadPage(pageNum) {
-            localStorage.setItem('lastQuranPage', pageNum);
             const container = document.getElementById('quran-page-content');
-            container.innerHTML = '<div class="text-center py-5"><div class="spinner-border text-primary"></div></div>';
-
-            const res = await fetch({{ url_for('get_page_data') | tojson }} + `?page=${pageNum}`);
-            if(!res.ok) {
-                container.innerHTML = '<div class="alert alert-danger text-center">تعذر تحميل بيانات الصفحة.</div>';
-                return;
-            }
-
-            const data = await res.json(); // { page: N, surahs: [...], ayahs: [{surah, ayah, full_text, surah_name}, ...] }
-            if (pageNum !== currentPage) return;
             
             document.getElementById('header-page-num').innerText = `صفحة ${data.page}`;
             document.getElementById('header-surah-name').innerText = data.surahs ? data.surahs.join(' - ') : '';
@@ -434,7 +451,7 @@
                 }
         
                 syncNavDropdowns(activeSurah, activeAyah);
-                updateReadingLinks(pageNum, activeSurah, activeAyah);
+                updateReadingLinks(currentPage, activeSurah, activeAyah);
             }
             
             let contentHtml = '<div class="quran-page-frame">';
@@ -460,6 +477,7 @@
                 contentHtml += `
                     <span class="quran-span-ayah ${selClass}" 
                           id="span-ayah-${a.surah}-${a.ayah}"
+                          tabindex="-1"
                           onclick="selectAyah(${a.surah}, ${a.ayah})">
                         ${escapeHtml(a.full_text)}
                         <span class="ayah-badge">${convertToArabicNumerals(a.ayah)}</span>
@@ -477,42 +495,72 @@
             return num.toString().split('').map(digit => arabicDigits[digit]).join('');
         }
 
-        async function selectAyah(surah, ayah, autoScroll = false) {
-            selectedAyahKey = `${surah}:${ayah}`;
-            syncNavDropdowns(surah, ayah); // Keep dropdowns in sync when user clicks an Ayah
-            document.querySelectorAll('.quran-span-ayah').forEach(el => el.classList.remove('selected-ayah'));
-
-            const targetSpan = document.getElementById(`span-ayah-${surah}-${ayah}`);
-            if (targetSpan) {
-                targetSpan.classList.add('selected-ayah');
-                if (autoScroll) {
-                    targetSpan.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                }
-            }
-
-            const analysisContainer = document.getElementById('selected-ayah-analysis-container');
-            analysisContainer.innerHTML = '<div class="text-center py-4"><div class="spinner-border text-primary"></div></div>';
-
-            const res = await fetch({{ url_for('get_single_ayah') | tojson }} + `?surah=${surah}&ayah=${ayah}`);
-            if (res.ok) {
-                const data = await res.json();
-                if (selectedAyahKey !== `${surah}:${ayah}`) return;
-                updateReadingLinks(data.page, surah, ayah);
-                if (data.page === currentPage) {
-                    history.replaceState(null, '', `${location.pathname}?page=${currentPage}&surah=${surah}&ayah=${ayah}`);
-                }
-                analysisContainer.innerHTML = renderAyahCard(data);
-                analysisContainer.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            } else {
-                analysisContainer.innerHTML = '<div class="alert alert-danger text-center">تعذر تحميل تفاصيل الآية.</div>';
+        function showReaderError(message) {
+            const status = document.getElementById('reader-status');
+            status.textContent = message;
+            if (!analysisContainer.querySelector('.card') && !selectedAyahKey) {
+                document.querySelector('#quran-page-content .spinner-border')?.parentElement.remove();
             }
         }
 
-        async function navigateToAyah(surah, ayah, page) {
-            if (page && page !== currentPage) {
-                await changePage(page);
+        function replaceAyahCard(data) {
+            if (`${data.surah}:${data.ayah}` !== selectedAyahKey) return;
+            const preserved = pageWordSearch.detach();
+            analysisContainer.innerHTML = renderAyahCard(data);
+            pageWordSearch.mount(analysisContainer, data, preserved);
+        }
+
+        function selectAyah(surah, ayah) {
+            return navigateToAyah(surah, ayah, currentPage, 'details');
+        }
+
+        async function navigateToAyah(surah, ayah, page, scroll = 'page', direction = '') {
+            const ticket = ++navigationTicket;
+            const status = document.getElementById('reader-status');
+            status.textContent = '';
+            const verseId = `span-ayah-${surah}-${ayah}`;
+            const oldArrow = direction && analysisContainer.querySelector(`[data-step="${direction}"]`);
+            try {
+                const res = await fetch(`${ayahApi}?surah=${surah}&ayah=${ayah}`);
+                if (!res.ok) throw new Error('Ayah request failed');
+                const data = await res.json();
+                if (ticket !== navigationTicket) return;
+                const targetPage = data.page || page;
+                const pageData = targetPage !== currentPage || !document.getElementById(verseId)
+                    ? await fetchPage(targetPage) : null;
+                if (ticket !== navigationTicket) return;
+                const oldTop = oldArrow?.getBoundingClientRect?.().top;
+                if (`${surah}:${ayah}` !== selectedAyahKey) pageWordSearch.reset();
+                selectedAyahKey = `${surah}:${ayah}`;
+                if (pageData) renderPage(pageData);
+                syncNavDropdowns(surah, ayah);
+                document.querySelector('.quran-span-ayah.selected-ayah')?.classList.remove('selected-ayah');
+                const target = document.getElementById(verseId);
+                target?.classList.add('selected-ayah');
+                updateReadingLinks(currentPage, surah, ayah);
+                history.replaceState(null, '', `${location.pathname}?page=${currentPage}&surah=${surah}&ayah=${ayah}`);
+                replaceAyahCard(data);
+                if (scroll === 'page') {
+                    target?.focus({ preventScroll: true });
+                    target?.scrollIntoView({ block: 'center' });
+                } else if (scroll === 'details') {
+                    analysisContainer.scrollIntoView({ block: 'start' });
+                } else if (oldTop !== undefined) {
+                    const arrow = analysisContainer.querySelector(`[data-step="${direction}"]`);
+                    window.scrollBy(0, arrow.getBoundingClientRect().top - oldTop);
+                    arrow.focus({ preventScroll: true });
+                }
+            } catch {
+                if (ticket === navigationTicket) showReaderError('تعذّر تحميل الآية.');
             }
-            await selectAyah(surah, ayah, true);
+        }
+
+        function stepAyah(surah, ayah, direction) {
+            const next = direction === 'next';
+            let s = surah, a = ayah + (next ? 1 : -1);
+            if (a < 1) { s--; a = SURAH_LIST[s - 1]?.ayahs; }
+            else if (a > SURAH_LIST[s - 1].ayahs) { s++; a = 1; }
+            if (s >= 1 && s <= 114) return navigateToAyah(s, a, null, 'keep', direction);
         }
 
         // Modal Search Functions
@@ -552,28 +600,21 @@
             `).join('');
         }
 
-        function onSearchResultClickOld(surah, ayah, page) {
-            const modalEl = document.getElementById('searchModal');
-            const modalInstance = bootstrap.Modal.getInstance(modalEl);
-            if (modalInstance) {
-                modalInstance.hide();
-            }
-            navigateToAyah(surah, ayah, page);
-        }
-
-        // Complete Ayah Card Render Logic from index.html
+        // The selected ayah's details are shared by view and edit mode.
         function renderAyahCard(r) {
             const topicTags = allTopics.filter(t => {{ 'true' if editing else 'r.assigned_topic_ids.includes(t.id)' }}).map(t => {
+                {% if editing %}
                 const isAssigned = r.assigned_topic_ids.includes(t.id);
                 const statusClass = isAssigned ? 'active' : 'inactive';
-                return `
-                    <span class="badge rounded-pill {{ 'topic-tag ${statusClass}' if editing else 'bg-secondary' }} me-1 mb-1"
-                          {% if editing %}
+                return `<span class="badge rounded-pill topic-tag ${statusClass} me-1 mb-1"
                           data-topic-id="${t.id}"
-                          onclick="toggleAyahTopic(${r.surah}, ${r.ayah}, ${t.id}, this)"{% endif %}>
+                          onclick="toggleAyahTopic(${r.surah}, ${r.ayah}, ${t.id}, this)">
                         ${escapeHtml(t.name)}
-                    </span>
-                `;
+                    </span>`;
+                {% else %}
+                return `<a class="badge rounded-pill bg-secondary text-decoration-none me-1 mb-1"
+                           href="{{ url_for('topic_ayahs') }}?topic=${t.id}">${escapeHtml(t.name)}</a>`;
+                {% endif %}
             }).join('');
 
             const notesList = (r.notes || []).map(n => `
@@ -627,50 +668,36 @@
 
             return `
                 <div class="card mb-3 shadow" id="ayah-card-${r.surah}-${r.ayah}">
-                    <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center py-3">
-                        <div>
+                    <div class="card-header bg-dark text-white py-3">
+                        <div class="d-flex align-items-center flex-wrap gap-2">
+                            <button type="button" class="btn btn-outline-light btn-sm nav-arrow-btn" data-step="prev"
+                                    aria-label="الآية السابقة" title="الآية السابقة"
+                                    ${r.surah === 1 && r.ayah === 1 ? 'disabled' : ''}
+                                    onclick="stepAyah(${r.surah}, ${r.ayah}, 'prev')">→</button>
                             <strong class="fs-5 text-warning">${escapeHtml(r.surah_name)} [${r.surah}:${r.ayah}]</strong>
-                            <span class="quran-text ms-3">${escapeHtml(r.full_text)}</span>
+                            <button type="button" class="btn btn-outline-light btn-sm nav-arrow-btn" data-step="next"
+                                    aria-label="الآية التالية" title="الآية التالية"
+                                    ${r.surah === 114 && r.ayah === 6 ? 'disabled' : ''}
+                                    onclick="stepAyah(${r.surah}, ${r.ayah}, 'next')">←</button>
                         </div>
+                        <div class="quran-text mt-1" data-reader-words>${r.words.map((w, i) => `<button type="button" class="btn btn-sm btn-outline-light fs-5 my-1 px-2 py-1" data-word-index="${i}" aria-pressed="false">${escapeHtml(w.word_text)}</button>`).join(' ')}</div>
+                        {% if editing %}${r.ayah > 1 ? `
+                            <div class="form-check form-switch border-top border-secondary pt-2 mt-2">
+                                <input class="form-check-input" type="checkbox" id="rel-check-${r.surah}-${r.ayah}"
+                                       ${r.is_related_to_prev ? 'checked' : ''}
+                                       onchange="toggleRelation(${r.surah}, ${r.ayah}, this)">
+                                <label class="form-check-label" for="rel-check-${r.surah}-${r.ayah}">
+                                    ربط بالآية السابقة (${r.ayah - 1})
+                                </label>
+                            </div>` : ''}{% endif %}
                     </div>
                     
+                    <div data-reader-search-slot></div>
                     <div class="card-body">
                         <!-- Plain Text Row -->
                         <div class="alert alert-light border mb-3 py-2 text-dark">
                             <strong class="text-secondary small d-block mb-1">النص المبسط (بدون تشكيل):</strong>
                             <span class="quran-text">${escapeHtml(r.clean_text || '—')} (${r.ayah})</span>
-                        </div>
-
-                        <!-- Navigation Bar & Related Switch -->
-                        <div class="d-flex justify-content-between align-items-center bg-light border rounded p-2 mb-3 flex-wrap">
-                            <button class="btn btn-outline-primary btn-sm nav-arrow-btn" 
-                                    title="الآية السابقة"
-                                    ${r.ayah <= 1 ? 'disabled' : ''}
-                                    onclick="jumpToVerse(${r.surah}, ${r.ayah - 1})">
-                                →
-                            </button>
-                            <div class="text-center px-2">
-                                <span class="fw-bold text-secondary small">التصفح: </span>
-                                <span class="quran-text px-2">${escapeHtml(r.full_text)} (${r.ayah})</span>
-                            </div>
-                            <button class="btn btn-outline-primary btn-sm nav-arrow-btn" 
-                                    title="الآية التالية"
-                                    ${r.ayah >= SURAH_LIST[r.surah - 1].ayahs ? 'disabled' : ''}
-                                    onclick="jumpToVerse(${r.surah}, ${r.ayah + 1})">
-                                ←
-                            </button>
-                            {% if editing %}<div class="w-100 border-top mt-2 pt-2 d-flex justify-content-center">
-                                <div class="form-check form-switch">
-                                    <input class="form-check-input" type="checkbox" id="rel-check-${r.surah}-${r.ayah}" 
-                                           ${r.is_related_to_prev ? 'checked' : ''} 
-                                           onchange="toggleRelation(${r.surah}, ${r.ayah}, this.checked)">
-                                    <label class="form-check-label fw-bold text-dark" for="rel-check-${r.surah}-${r.ayah}">
-                                        مرتبطة بالآية السابقة (${r.ayah - 1})
-                                    </label>
-                                </div>
-                            </div>{% else %}
-                            ${r.is_related_to_prev ? '<div class="w-100 text-muted small mt-2">مرتبطة بالآية السابقة</div>' : ''}
-                            {% endif %}
                         </div>
 
                         <!-- Topic Tags -->
@@ -827,7 +854,7 @@
             if (res.ok) {
                 const resData = await res.json();
                 if (resData.data) {
-                    document.getElementById('selected-ayah-analysis-container').innerHTML = renderAyahCard(resData.data);
+                    replaceAyahCard(resData.data);
                 }
             }
         }
@@ -844,21 +871,29 @@
             if (res.ok) {
                 const resData = await res.json();
                 if (resData.data) {
-                    document.getElementById('selected-ayah-analysis-container').innerHTML = renderAyahCard(resData.data);
+                    replaceAyahCard(resData.data);
                 }
             }
         }
 
-        async function toggleRelation(surah, ayah, isRelated) {
-            const res = await fetch({{ url_for('toggle_ayah_relation') | tojson }}, {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ surah, ayah, is_related: isRelated })
-            });
-
-            if (res.ok) {
+        async function toggleRelation(surah, ayah, checkbox) {
+            const isRelated = checkbox.checked;
+            checkbox.disabled = true;
+            try {
+                const res = await fetch({{ url_for('toggle_ayah_relation') | tojson }}, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ surah, ayah, is_related: isRelated })
+                });
+                if (!res.ok) throw new Error('Relation save failed');
                 const resData = await res.json();
-                document.getElementById('selected-ayah-analysis-container').innerHTML = renderAyahCard(resData.data);
+                replaceAyahCard(resData.data);
+                document.getElementById(`rel-check-${surah}-${ayah}`)?.focus({ preventScroll: true });
+            } catch {
+                checkbox.checked = !isRelated;
+                if (`${surah}:${ayah}` === selectedAyahKey) showReaderError('تعذّر حفظ ربط الآية بالآية السابقة.');
+            } finally {
+                checkbox.disabled = false;
             }
         }
 
@@ -874,7 +909,8 @@
             });
 
             if (res.ok) {
-                selectAyah(surah, ayah);
+                const details = await fetch(`${ayahApi}?surah=${surah}&ayah=${ayah}`);
+                if (details.ok) replaceAyahCard(await details.json());
             }
         }
 
@@ -910,7 +946,7 @@
             if (res.ok) {
                 const resData = await res.json();
                 if (resData.data) {
-                    container.innerHTML = renderAyahCard(resData.data);
+                    replaceAyahCard(resData.data);
                 }
             }
         }
@@ -925,28 +961,13 @@
         }
         {% endif %}
 
-        // Fallback function in JS if server page resolution is missing
-        function getPageFromSurahAyah(surah, ayah) {
-            const target = [surah, ayah];
-            for (let i = MADANI_PAGE_STARTS.length - 1; i >= 0; i--) {
-                const start = MADANI_PAGE_STARTS[i];
-                if (surah > start[0] || (surah === start[0] && ayah >= start[1])) {
-                    return i + 1;
-                }
-            }
-            return 1;
-        }
-        
-        // Ensure search modal results pass calculated fallback page
         function onSearchResultClick(surah, ayah, page) {
-            const targetPage = page || getPageFromSurahAyah(surah, ayah);
-            
             const modalEl = document.getElementById('searchModal');
             const modalInstance = bootstrap.Modal.getInstance(modalEl);
             if (modalInstance) {
                 modalInstance.hide();
             }
-            navigateToAyah(surah, ayah, targetPage);
+            navigateToAyah(surah, ayah, page);
         }
         // Populate the Surah dropdown menu on startup
         function initSurahDropdown() {
@@ -993,32 +1014,7 @@
                 return;
             }
         
-            await jumpToVerse(surah, ayah);
-        }
-
-        async function jumpToVerse(surah, ayah) {
-            // Attempt to query backend API for exact page mapping
-            let targetPage = null;
-            try {
-                const res = await fetch({{ url_for('get_single_ayah') | tojson }} + `?surah=${surah}&ayah=${ayah}`);
-                if (res.ok) {
-                    const data = await res.json();
-                    targetPage = data.page;
-                }
-            } catch (e) {
-                console.warn('Backend page resolution failed, calculating fallback page...');
-            }
-        
-            // Fall back to client-side page calculation if API doesn't return page number
-            if (!targetPage && typeof getPageFromSurahAyah === 'function') {
-                targetPage = getPageFromSurahAyah(surah, ayah);
-            }
-        
-            if (targetPage) {
-                await navigateToAyah(surah, ayah, targetPage);
-            } else {
-                alert('تعذر تحديد رقم الصفحة لهذه الآية.');
-            }
+            await navigateToAyah(surah, ayah, null);
         }
 
         // Synchronize the Surah & Ayah dropdowns with specified values
