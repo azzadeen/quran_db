@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>آيات المواضيع</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>.topic-ayah { font: 1.5rem/2 'Amiri', 'Traditional Arabic', 'Geeza Pro', serif; }</style>
+</head>
+<body class="container py-4">
+    {% include '_navigation.html' %}
+    <main>
+        <h1 class="h3">آيات المواضيع</h1>
+        <form class="d-flex flex-wrap gap-2 align-items-end mb-4" action="{{ url_for('topic_ayahs') }}">
+            <label class="form-label mb-0">الموضوع
+                <select name="topic" class="form-select" required>
+                    <option value="">اختر موضوعًا</option>
+                    {% for item in topics %}<option value="{{ item.id }}" {% if topic and topic.id == item.id %}selected{% endif %}>{{ item.name }}</option>{% endfor %}
+                </select>
+            </label>
+            <button class="btn btn-primary">عرض الآيات</button>
+        </form>
+        {% if not topics %}<p>لا توجد مواضيع مسجّلة.</p>{% endif %}
+        {% if topic %}
+            <h2 class="h5">{{ topic.name }} ({{ total }})</h2>
+            {% for a in ayahs %}
+                <article class="card card-body mb-2">
+                    <h3 class="h6">{{ a.name }} <bdi dir="ltr">{{ a.surah }}:{{ a.ayah }}</bdi></h3>
+                    <p class="topic-ayah mb-2">{{ a.text }}</p>
+                    <a class="btn btn-sm btn-outline-primary align-self-start" href="{{ url_for('index', page=a.page, surah=a.surah, ayah=a.ayah) }}">إظهار الآية في الصفحة</a>
+                </article>
+            {% else %}<p>لا توجد آيات مرتبطة بهذا الموضوع.</p>{% endfor %}
+            {% if pages > 1 %}<nav class="d-flex gap-3 my-3" aria-label="صفحات آيات الموضوع">
+                {% if batch > 1 %}<a href="{{ url_for('topic_ayahs', topic=topic.id, batch=batch - 1) }}">السابق</a>{% endif %}
+                <span>{{ batch }} / {{ pages }}</span>
+                {% if batch < pages %}<a href="{{ url_for('topic_ayahs', topic=topic.id, batch=batch + 1) }}">التالي</a>{% endif %}
+            </nav>{% endif %}
+        {% endif %}
+    </main>
+</body>
+</html>
