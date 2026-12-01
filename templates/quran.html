@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>عرض مصحف - اللسان القرآني</title>
+    <title>عرض مصحف</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <style>
         body { background-color: #f8f9fa; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
@@ -13,7 +13,7 @@
             border: 1px solid #e2d9cbea; 
             box-shadow: 0 4px 12px rgba(0,0,0,0.05); 
             min-height: 600px;
-            padding: 2rem;
+            padding: clamp(.65rem, 4vw, 2rem);
             border-radius: 8px;
         }
         
@@ -76,7 +76,7 @@
             outline: 1px solid #c8b29b;
             outline-offset: 4px;
             background-color: #fdfbf7;
-            padding: 30px;
+            padding: clamp(.85rem, 4vw, 30px);
             margin: 20px auto;
             max-width: 850px;
             box-shadow: 0 4px 15px rgba(0, 0, 0, 0.05);
@@ -87,6 +87,12 @@
             line-height: 2.4;
         }
         
+        .page-turner { font: 1rem/1.5 system-ui, sans-serif; }
+        .page-turner button, .page-turner input { min-height: 44px; }
+        .page-turner button { min-width: 44px; }
+        .page-turner [hidden] { display: none !important; }
+        #page-input { width: 6ch; text-align: center; }
+
         /* Surah Header Banner */
         .surah-header-banner {
             border: 2px solid #8c6d3f;
@@ -153,66 +159,26 @@
 <body class="container py-4">
     {% include '_navigation.html' %}
 
-    <h2 class="mb-4">المصحف الشريف ({{ 'تعديل الصفحة' if editing else 'عرض الصفحة' }})</h2>
 
-    <!-- Page Selector Controls (Fixed RTL positions & direct input) -->
-    <div class="card p-3 mb-4 shadow-sm bg-white">
-        <div class="row g-3 align-items-center justify-content-center">
-            <!-- Right Side: Previous Page -->
-            <div class="col-auto">
-                <button class="btn btn-outline-primary fw-bold" onclick="changePage(currentPage - 1)" id="btn-prev-page">
-                    الصفحة السابقة →
-                </button>
-            </div>
-            
-            <!-- Center: Page Input Field -->
-            <div class="col-auto d-flex align-items-center">
-                <label for="page-input" class="me-2 fw-bold text-secondary">الصفحة:</label>
-                <input type="number" id="page-input" class="form-control fw-bold text-center me-1" style="width: 85px;" min="1" max="604" value="1" onkeydown="if(event.key === 'Enter') handleManualPageJump()">
-                <span class="text-muted fw-bold me-2">/ 604</span>
-                <button class="btn btn-sm btn-secondary fw-bold" onclick="handleManualPageJump()">انتقال</button>
-            </div>
-
-            <!-- Left Side: Next Page -->
-            <div class="col-auto">
-                <button class="btn btn-outline-primary fw-bold" onclick="changePage(currentPage + 1)" id="btn-next-page">
-                    ← الصفحة التالية
-                </button>
-            </div>
-        </div>
-    </div>
-    <!-- Surah & Ayah Direct Navigation Card -->
-    <div class="card p-3 mb-3 shadow-sm bg-white">
-        <div class="row g-2 align-items-center justify-content-center">
-            <div class="col-md-5 col-12">
-                <label for="nav-surah-select" class="fw-bold text-secondary mb-1">اختر السورة:</label>
-                <select id="nav-surah-select" class="form-select fw-bold" onchange="onNavSurahChange()">
-                    <option value="">-- اختر السورة --</option>
-                </select>
-            </div>
-            <div class="col-md-4 col-12">
-                <label for="nav-ayah-select" class="fw-bold text-secondary mb-1">اختر الآية:</label>
-                <select id="nav-ayah-select" class="form-select fw-bold" disabled>
-                    <option value="">-- اختر رقم الآية --</option>
-                </select>
-            </div>
-            <div class="col-md-3 col-12 d-flex align-items-end">
-                <button class="btn btn-primary fw-bold w-100" style="margin-top: 1.8rem;" onclick="jumpToSelectedSurahAyah()">
-                    الانتقال للآية 🚀
-                </button>
-            </div>
-        </div>
-    </div>
     <!-- Page View Container (Book Style) -->
     <div class="page-container mb-4">
-        <div id="page-header" class="d-flex justify-content-between border-bottom pb-2 mb-3 text-muted fw-bold">
-            <span id="header-surah-name">سورة...</span>
-            <span id="header-page-num">صفحة -</span>
-            <span id="header-juz-num">الجزء -</span>
-        </div>
-
-        <div id="quran-page-content" class="quran-text text-justify py-2">
-            <div class="text-center py-5"><div class="spinner-border text-primary"></div></div>
+        <div class="quran-page-frame">
+            <div id="page-header" class="d-flex justify-content-between border-bottom pb-2 mb-3 text-muted fw-bold">
+                <span id="header-surah-name">سورة...</span>
+                <span id="header-juz-num"></span>
+            </div>
+            <div id="quran-page-content" class="quran-text text-justify py-2">
+                <div class="text-center py-5"><div class="spinner-border text-primary"></div></div>
+            </div>
+            <nav class="page-turner d-flex justify-content-between align-items-center gap-2 border-top pt-2 mt-3" aria-label="تقليب صفحات المصحف">
+                <button type="button" class="btn btn-outline-secondary" id="btn-prev-page" aria-label="الصفحة السابقة" title="الصفحة السابقة" onclick="changePage(currentPage - 1, true)" disabled>→</button>
+                <div class="d-flex align-items-center gap-1">
+                    <button type="button" class="btn btn-outline-secondary" id="header-page-num" title="اضغط لتعديل رقم الصفحة" onclick="editPageNumber()" disabled>صفحة 1</button>
+                    <input id="page-input" class="form-control px-1" type="text" dir="ltr" inputmode="numeric" maxlength="3" aria-label="رقم الصفحة (١ إلى ٦٠٤)" hidden>
+                    <span class="text-muted small" dir="ltr">/ 604</span>
+                </div>
+                <button type="button" class="btn btn-outline-secondary" id="btn-next-page" aria-label="الصفحة التالية" title="الصفحة التالية" onclick="changePage(currentPage + 1, true)" disabled>←</button>
+            </nav>
         </div>
     </div>
 
@@ -233,6 +199,17 @@
                     <button type="button" class="btn-close ms-0 me-auto" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
+                    <form id="modal-ayah-jump" class="row g-2 align-items-end border-bottom pb-3 mb-3" onsubmit="event.preventDefault(); jumpToSelectedSurahAyah()">
+                        <label class="col-12 col-sm-5">السورة
+                            <select id="nav-surah-select" class="form-select" onchange="onNavSurahChange()" required></select>
+                        </label>
+                        <label class="col-6 col-sm-3">الآية
+                            <select id="nav-ayah-select" class="form-select" required disabled></select>
+                        </label>
+                        <div class="col-6 col-sm-4">
+                            <button type="submit" class="btn btn-outline-primary w-100">الانتقال إلى الآية</button>
+                        </div>
+                    </form>
                     <div class="input-group input-group-lg search-group-rtl mb-3">
                         <select id="modal-search-column" class="form-select">
                             <option value="word_text">الكلمة</option>
@@ -342,6 +319,9 @@
 
 
         document.addEventListener('DOMContentLoaded', async () => {
+            const pageInput = document.getElementById('page-input');
+            pageInput.addEventListener('blur', () => finishPageEdit());
+            pageInput.addEventListener('keydown', onPageEditKey);
             initSurahDropdown(); // Initialize Surah dropdown items
             try { await loadTopics(); } catch (error) { console.warn('Could not load topics', error); }
         
@@ -364,9 +344,6 @@
             // Set the global currentPage tracker explicitly
             currentPage = Math.min(604, Math.max(1, targetPage));
             
-            document.getElementById('page-input').value = currentPage;
-            document.getElementById('btn-prev-page').disabled = currentPage === 1;
-            document.getElementById('btn-next-page').disabled = currentPage === 604;
             if (paramSurah && paramAyah && SURAH_LIST[paramSurah - 1]?.ayahs >= paramAyah && paramAyah > 0) {
                 await navigateToAyah(paramSurah, paramAyah, null);
             } else await changePage(currentPage);
@@ -387,14 +364,36 @@
             allTopics = await res.json();
         }
 
-        function handleManualPageJump() {
-            const val = parseInt(document.getElementById('page-input').value, 10);
-            if (!isNaN(val)) {
-                changePage(val);
+        function editPageNumber() {
+            const input = document.getElementById('page-input');
+            input.value = currentPage;
+            document.getElementById('header-page-num').hidden = true;
+            input.hidden = false;
+            input.focus();
+            input.select();
+        }
+
+        function finishPageEdit(cancel = false) {
+            const input = document.getElementById('page-input');
+            if (input.hidden) return;
+            const value = input.value.trim().replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) & 15));
+            input.hidden = true;
+            document.getElementById('header-page-num').hidden = false;
+            const page = Number(value);
+            if (!cancel && /^\d{1,3}$/.test(value) && page >= 1 && page <= 604 && page !== currentPage) {
+                changePage(page, true);
             }
         }
 
-        async function changePage(pageNum) {
+        function onPageEditKey(event) {
+            if (!['Enter', 'Escape'].includes(event.key)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            finishPageEdit(event.key === 'Escape');
+            document.getElementById('header-page-num').focus({ preventScroll: true });
+        }
+
+        async function changePage(pageNum, scroll = false) {
             pageNum = Math.max(1, Math.min(604, pageNum));
             const ticket = ++navigationTicket;
             document.getElementById('reader-status').textContent = '';
@@ -406,6 +405,7 @@
                 pageWordSearch.reset();
                 analysisContainer.innerHTML = '<div class="alert alert-secondary text-center">انقر على أي آية لعرض تفاصيلها.</div>';
                 history.replaceState(null, '', `${location.pathname}?page=${currentPage}`);
+                if (scroll) document.getElementById('page-header').scrollIntoView({ block: 'start' });
             } catch {
                 if (ticket === navigationTicket) showReaderError('تعذّر تحميل الصفحة.');
             }
@@ -420,12 +420,13 @@
         function renderPage(data) {
             currentPage = data.page;
             try { localStorage.setItem('lastQuranPage', currentPage); } catch {}
-            document.getElementById('page-input').value = currentPage;
             document.getElementById('btn-prev-page').disabled = (currentPage === 1);
             document.getElementById('btn-next-page').disabled = (currentPage === 604);
             const container = document.getElementById('quran-page-content');
             
-            document.getElementById('header-page-num').innerText = `صفحة ${data.page}`;
+            const pageNumber = document.getElementById('header-page-num');
+            pageNumber.textContent = `صفحة ${data.page}`;
+            pageNumber.disabled = false;
             document.getElementById('header-surah-name').innerText = data.surahs ? data.surahs.join(' - ') : '';
             document.getElementById('header-juz-num').innerText = data.juz ? `الجزء ${data.juz}` : '';
 
@@ -453,7 +454,7 @@
                 updateReadingLinks(currentPage, activeSurah, activeAyah);
             }
             
-            let contentHtml = '<div class="quran-page-frame">';
+            let contentHtml = '';
             data.ayahs.forEach(a => {
                 const isSelected = selectedAyahKey === `${a.surah}:${a.ayah}`;
                 const selClass = isSelected ? 'selected-ayah' : '';
@@ -483,8 +484,6 @@
                     </span>
                 `;
             });
-            contentHtml += '</div>';
-
             container.innerHTML = contentHtml;
         }
         
@@ -962,10 +961,12 @@
         function onSearchResultClick(surah, ayah, page) {
             const modalEl = document.getElementById('searchModal');
             const modalInstance = bootstrap.Modal.getInstance(modalEl);
-            if (modalInstance) {
+            if (modalInstance && modalEl.classList.contains('show')) {
+                modalEl.addEventListener('hidden.bs.modal', () => navigateToAyah(surah, ayah, page), { once: true });
                 modalInstance.hide();
+            } else {
+                navigateToAyah(surah, ayah, page);
             }
-            navigateToAyah(surah, ayah, page);
         }
         // Populate the Surah dropdown menu on startup
         function initSurahDropdown() {
@@ -1002,8 +1003,7 @@
             ayahSelect.disabled = false;
         }
         
-        // Fetch the target page number for the selected Surah/Ayah and jump to it
-        async function jumpToSelectedSurahAyah() {
+        function jumpToSelectedSurahAyah() {
             const surah = parseInt(document.getElementById('nav-surah-select').value, 10);
             const ayah = parseInt(document.getElementById('nav-ayah-select').value, 10);
         
@@ -1012,7 +1012,7 @@
                 return;
             }
         
-            await navigateToAyah(surah, ayah, null);
+            onSearchResultClick(surah, ayah, null);
         }
 
         // Synchronize the Surah & Ayah dropdowns with specified values
