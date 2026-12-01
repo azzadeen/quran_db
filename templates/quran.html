@@ -267,15 +267,14 @@
             modes: {{ reader_search_modes | tojson }},
             searchApi: {{ url_for('study.reader_search') | tojson }},
             ayahApi,
+            topicsUrl: {{ url_for('topic_ayahs') | tojson }},
+            getTopics: () => allTopics,
             navigate: (s, a, page) => navigateToAyah(s, a, page),
             {% if editing %}
             editor: {
-                topicsApi: {{ url_for('get_topics') | tojson }},
-                createTopicApi: {{ url_for('add_topic') | tojson }},
-                setTopicsApi: {{ url_for('update_ayah_topics') | tojson }},
+                setTopicApi: {{ url_for('set_ayah_topic') | tojson }},
                 linkApi: {{ url_for('add_custom_link') | tojson }},
                 noteApi: {{ url_for('add_ayah_note') | tojson }},
-                refreshTopics: topics => { allTopics = topics; },
                 refreshFocal: data => replaceAyahCard(data),
             },
             {% endif %}
@@ -606,11 +605,12 @@
                 {% if editing %}
                 const isAssigned = r.assigned_topic_ids.includes(t.id);
                 const statusClass = isAssigned ? 'active' : 'inactive';
-                return `<span class="badge rounded-pill topic-tag ${statusClass} me-1 mb-1"
+                return `<button type="button" class="btn badge rounded-pill topic-tag ${statusClass} me-1 mb-1"
                           data-topic-id="${t.id}"
+                          aria-pressed="${isAssigned}"
                           onclick="toggleAyahTopic(${r.surah}, ${r.ayah}, ${t.id}, this)">
                         ${escapeHtml(t.name)}
-                    </span>`;
+                    </button>`;
                 {% else %}
                 return `<a class="badge rounded-pill bg-secondary text-decoration-none me-1 mb-1"
                            href="{{ url_for('topic_ayahs') }}?topic=${t.id}">${escapeHtml(t.name)}</a>`;
@@ -930,24 +930,22 @@
         }
 
         async function toggleAyahTopic(surah, ayah, topicId, element) {
-            element.classList.toggle('active');
-            element.classList.toggle('inactive');
-
-            const container = document.getElementById('selected-ayah-analysis-container');
-            const activeTags = container.querySelectorAll('.topic-tag.active');
-            const topic_ids = Array.from(activeTags).map(tag => parseInt(tag.getAttribute('data-topic-id')));
-
-            const res = await fetch({{ url_for('update_ayah_topics') | tojson }}, {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ surah, ayah, topic_ids })
-            });
-
-            if (res.ok) {
+            const tags = element.parentElement.querySelectorAll('button[data-topic-id]');
+            tags.forEach(tag => { tag.disabled = true; });
+            try {
+                const res = await fetch({{ url_for('set_ayah_topic') | tojson }}, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ surah, ayah, topic_id: topicId, assigned: !element.classList.contains('active') })
+                });
+                if (!res.ok) throw new Error('Topic save failed');
                 const resData = await res.json();
-                if (resData.data) {
-                    replaceAyahCard(resData.data);
-                }
+                replaceAyahCard(resData.data);
+                document.querySelector(`#ayah-card-${surah}-${ayah} [data-topic-id="${topicId}"]`)?.focus({ preventScroll: true });
+            } catch {
+                if (`${surah}:${ayah}` === selectedAyahKey) showReaderError('تعذّر حفظ الموضوع.');
+            } finally {
+                tags.forEach(tag => { tag.disabled = false; });
             }
         }
 

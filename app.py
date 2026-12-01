@@ -688,6 +688,29 @@ def update_ayah_topics():
 
     return jsonify({'status': 'success', 'data': updated_details})
 
+@app.post('/api/set_ayah_topic')
+def set_ayah_topic():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        abort(400)
+    s, a, topic_id, assigned = (data.get(key) for key in ('surah', 'ayah', 'topic_id', 'assigned'))
+    if any(type(value) is not int for value in (s, a, topic_id)) or type(assigned) is not bool:
+        abort(400)
+    if not (1 <= s <= 114 and 1 <= a <= 286 and 0 < topic_id <= 2**63 - 1):
+        abort(400)
+    with closing(get_db_connection()) as conn:
+        with conn:
+            if not conn.execute('SELECT 1 FROM words WHERE surah = ? AND ayah = ?', (s, a)).fetchone():
+                abort(404)
+            if not conn.execute('SELECT 1 FROM topics WHERE id = ?', (topic_id,)).fetchone():
+                abort(404)
+            sql = ('INSERT OR IGNORE INTO ayah_topics (surah, ayah, topic_id) VALUES (?, ?, ?)'
+                   if assigned else 'DELETE FROM ayah_topics WHERE surah = ? AND ayah = ? AND topic_id = ?')
+            conn.execute(sql, (s, a, topic_id))
+        details = get_ayah_details(conn.cursor(), s, a)
+    return jsonify(data=details)
+
+
 @app.route('/api/update_word', methods=['POST'])
 def update_word():
     data = request.json

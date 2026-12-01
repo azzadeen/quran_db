@@ -1,5 +1,5 @@
 /* Inline word search shared by the reading and editing versions of the page. */
-function createPageWordSearch({ modes, searchApi, ayahApi, navigate, editor }) {
+function createPageWordSearch({ modes, searchApi, ayahApi, topicsUrl, getTopics, navigate, editor }) {
     const node = (tag, classes = '', text = '') => {
         const el = document.createElement(tag);
         el.className = classes;
@@ -51,7 +51,7 @@ function createPageWordSearch({ modes, searchApi, ayahApi, navigate, editor }) {
         });
     }
 
-    function renderResult(result, label, focal) {
+    function renderResult(result, label, state) {
         const { surah, ayah, page, words, matches } = result;
         const card = node('article', 'card card-body mb-2');
         card.dataset.readerResult = `${surah}:${ayah}`;
@@ -70,14 +70,81 @@ function createPageWordSearch({ modes, searchApi, ayahApi, navigate, editor }) {
             source.href = href;
             card.append(source);
         }
-        if (editor) card.append(resultEditor(result, focal));
+        const tags = node('div', 'd-flex flex-wrap gap-1');
+        tags.dataset.resultTopics = '';
+        tags.setAttribute('aria-label', 'مواضيع الآية');
+        const topicStatus = output();
+        const links = node('div', 'mt-2');
+        links.dataset.resultLinks = '';
+        card.append(tags, topicStatus, links);
+        const ref = card.dataset.readerResult;
+        const isFocal = state.focal.surah === surah && state.focal.ayah === ayah;
+        let assigned = new Set(result.assigned_topic_ids);
+        const topicButtons = [];
+        function paintTags() {
+            for (const [id, tag] of topicButtons) {
+                const on = assigned.has(id);
+                tag.classList.toggle('active', on);
+                tag.classList.toggle('inactive', !on);
+                tag.setAttribute('aria-pressed', on);
+            }
+        }
+        for (const { id, name } of getTopics()) {
+            if (!editor && !assigned.has(id)) continue;
+            if (!editor) {
+                const tag = node('a', 'badge rounded-pill bg-secondary text-decoration-none', name);
+                tag.href = `${topicsUrl}?${new URLSearchParams({ topic: id })}`;
+                tags.append(tag);
+                continue;
+            }
+            const tag = button(name, 'badge rounded-pill topic-tag');
+            tag.dataset.resultTopicId = id;
+            topicButtons.push([id, tag]);
+            tags.append(tag);
+            tag.addEventListener('click', async () => {
+                if (tag.disabled) return;
+                const assign = !assigned.has(id);
+                topicButtons.forEach(([, el]) => { el.disabled = true; });
+                topicStatus.textContent = '';
+                try {
+                    const { data } = await post(editor.setTopicApi, { surah, ayah, topic_id: id, assigned: assign });
+                    assigned = new Set(data.assigned_topic_ids);
+                    paintTags();
+                    if (isFocal) editor.refreshFocal(data);
+                    topicStatus.textContent = assign ? 'تم ربط الموضوع.' : 'أُلغي ربط الموضوع.';
+                } catch (error) { topicStatus.textContent = error.message; }
+                finally { topicButtons.forEach(([, el]) => { el.disabled = false; }); }
+            });
+        }
+        if (editor && !topicButtons.length) tags.textContent = 'لا توجد مواضيع. أضف موضوعًا من صفحة تعديل المواضيع.';
+        function refresh(focal) {
+            if (isFocal && editor) {
+                assigned = new Set(focal.assigned_topic_ids);
+                paintTags();
+            }
+            const matches = isFocal ? [] : focal.custom_links.filter(l => l.linked_surah === surah && l.linked_ayah === ayah);
+            links.replaceChildren();
+            links.hidden = !matches.length;
+            if (!matches.length) return;
+            links.append(node('span', 'badge bg-info text-dark', 'مرتبطة بالآية المحددة'));
+            const notes = matches.map(link => link.link_comment).filter(Boolean);
+            if (notes.length) {
+                const list = node('ul', 'small mb-0 mt-1');
+                notes.forEach(note => list.append(node('li', 'text-break', note)));
+                links.append(list);
+            }
+        }
+        paintTags();
+        refresh(state.focal);
+        state.resultViews.set(ref, refresh);
+        if (editor) card.append(resultEditor(result, state.focal));
         return card;
     }
 
     function resultEditor({ surah, ayah }, focal) {
         const panel = node('details', 'border-top mt-2 pt-2');
         const status = output();
-        panel.append(node('summary', 'fw-bold', 'تعديل المواضيع والروابط والملاحظات'), status);
+        panel.append(node('summary', 'fw-bold', 'تعديل الروابط والملاحظات'), status);
         let loaded = false;
         let busy = false;
         panel.addEventListener('toggle', async () => {
@@ -85,17 +152,14 @@ function createPageWordSearch({ modes, searchApi, ayahApi, navigate, editor }) {
             busy = true;
             status.textContent = 'جارٍ تحميل بيانات التعديل…';
             try {
-                const [details, topics] = await Promise.all([
-                    get(ayahApi, { surah, ayah }), get(editor.topicsApi),
-                ]);
-                buildEditor(details, topics);
+                buildEditor(await get(ayahApi, { surah, ayah }));
                 loaded = true;
                 status.textContent = '';
             } catch { status.textContent = 'تعذّر تحميل بيانات التعديل. أغلق القسم وافتحه للمحاولة مجددًا.'; }
             finally { busy = false; }
         });
 
-        function buildEditor(details, topics) {
+        function buildEditor(details) {
             const controls = node('fieldset', 'd-grid gap-2');
             panel.append(controls);
             function form(title, fields, submitText, action) {
@@ -116,40 +180,6 @@ function createPageWordSearch({ modes, searchApi, ayahApi, navigate, editor }) {
                 controls.append(el);
                 return el;
             }
-
-            const ids = new Set(details.assigned_topic_ids);
-            const topicList = node('div', 'small', '');
-            const topicSelect = input('select', 'اختر موضوعًا موجودًا');
-            const newTopic = input('input', 'أو اكتب اسم موضوع جديد');
-            newTopic.maxLength = 150;
-            const refreshTopics = () => {
-                topicList.textContent = topics.filter(t => ids.has(t.id)).map(t => t.name).join('، ') || 'لا توجد مواضيع مرتبطة.';
-                topicSelect.replaceChildren(option('', 'اختر موضوعًا موجودًا'), ...topics.filter(t => !ids.has(t.id)).map(t => option(t.id, t.name)));
-            };
-            refreshTopics();
-            form('مواضيع الآية', [topicList, topicSelect, newTopic], 'ربط الموضوع بالآية', async () => {
-                const newName = newTopic.value.trim();
-                let id = Number(topicSelect.value);
-                if (newName) {
-                    topics = await get(editor.topicsApi);
-                    if (!topics.some(t => t.name === newName)) {
-                        await post(editor.createTopicApi, { name: newName });
-                        topics = await get(editor.topicsApi);
-                    }
-                    id = topics.find(t => t.name === newName)?.id;
-                    editor.refreshTopics(topics);
-                }
-                if (!id) return 'اختر موضوعًا أو اكتب اسم موضوع جديد.';
-                // Preserve assignments added since this result editor was opened.
-                const latest = await get(ayahApi, { surah, ayah });
-                const { data } = await post(editor.setTopicsApi, { surah, ayah, topic_ids: [...new Set([...latest.assigned_topic_ids, id])] });
-                ids.clear();
-                data.assigned_topic_ids.forEach(topicId => ids.add(topicId));
-                newTopic.value = '';
-                refreshTopics();
-                editor.refreshFocal(data);
-                return 'تم ربط الموضوع.';
-            });
 
             if (surah !== focal.surah || ayah !== focal.ayah) {
                 const comment = input('textarea', 'ملاحظة الربط');
@@ -215,7 +245,7 @@ function createPageWordSearch({ modes, searchApi, ayahApi, navigate, editor }) {
         }
         form.append(button('تتبّع اللفظ', 'btn-primary', 'submit'), clear);
         section.append(node('h2', 'h6', 'تتبّع اللفظ'), form, method, status, results, more);
-        const state = { section, focal, selection: [], anchor: null, buttons: [], request: null };
+        const state = { section, focal, selection: [], anchor: null, buttons: [], request: null, resultViews: new Map() };
         let submitted;
         let nextOffset;
         function updateMethod() {
@@ -247,6 +277,7 @@ function createPageWordSearch({ modes, searchApi, ayahApi, navigate, editor }) {
             submitted = undefined;
             nextOffset = null;
             results.replaceChildren();
+            state.resultViews.clear();
             status.textContent = '';
             more.hidden = true;
             section.hidden = true;
@@ -264,7 +295,7 @@ function createPageWordSearch({ modes, searchApi, ayahApi, navigate, editor }) {
                 const data = await get(searchApi, { ...submitted, offset }, request.signal);
                 if (state.request !== request || request.signal.aborted) return;
                 status.textContent = data.error || (data.total ? `${data.total} نتيجة · ${data.explanation}` : 'لم يُعثر على نتائج.');
-                for (const result of data.results) results.append(renderResult(result, data.label, focal));
+                for (const result of data.results) results.append(renderResult(result, data.label, state));
                 nextOffset = data.next_offset;
                 more.hidden = nextOffset === null;
             } catch {
@@ -279,6 +310,7 @@ function createPageWordSearch({ modes, searchApi, ayahApi, navigate, editor }) {
             state.request?.abort();
             state.anchor = null;
             results.replaceChildren();
+            state.resultViews.clear();
             more.hidden = true;
             if (!query.value.trim() && !query.disabled) { status.textContent = 'اختر كلمة أو اكتب عبارة للبحث.'; return; }
             submitted = { surah: focal.surah, ayah: focal.ayah, mode: mode.value, q: query.value.trim() };
@@ -295,7 +327,9 @@ function createPageWordSearch({ modes, searchApi, ayahApi, navigate, editor }) {
         mount(container, focal, preserved) {
             current = preserved || build(focal);
             const state = current;
+            state.focal = focal;
             container.querySelector('[data-reader-search-slot]').append(state.section);
+            for (const refresh of state.resultViews.values()) refresh(focal);
             state.buttons = [...container.querySelectorAll('[data-word-index]')];
             state.buttons.forEach((el, i) => el.addEventListener('click', () => state.pick(i)));
             paint(state);

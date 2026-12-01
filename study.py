@@ -1,5 +1,5 @@
 """Deterministic word search for the Quran page view and editor."""
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import closing
 from bisect import bisect_right
 from itertools import groupby
@@ -149,10 +149,20 @@ def register_study(app, connect, names, page_starts):
             label, explanation = MODES[mode]
         offset = max(0, request.args.get('offset', 0, type=int))
         batch = results[offset:offset + 40]
+        topic_ids = defaultdict(list)
+        if batch:
+            placeholders = ', '.join('(?, ?)' for _ in batch)
+            params = [value for v in batch for value in (v['s'], v['a'])]
+            with closing(connect()) as db:
+                rows = db.execute('SELECT surah, ayah, topic_id FROM ayah_topics '
+                                  f'WHERE (surah, ayah) IN (VALUES {placeholders})', params)
+                for row in rows:
+                    topic_ids[(row['surah'], row['ayah'])].append(row['topic_id'])
         return jsonify(total=len(results), error=error, label=label, explanation=explanation,
                        next_offset=offset + len(batch) if offset + len(batch) < len(results) else None,
                        results=[dict(surah=v['s'], ayah=v['a'], name=v['name'], words=v['words'],
-                                     matches=v['matches'], analyses=v.get('analyses', []),
+                                      matches=v['matches'], analyses=v.get('analyses', []),
+                                      assigned_topic_ids=topic_ids[(v['s'], v['a'])],
                                      page=bisect_right(reader_page_starts, (v['s'], v['a']))) for v in batch])
 
     app.register_blueprint(bp)
